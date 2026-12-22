@@ -185,8 +185,8 @@ importers:
         specifier: ^3.1146.0
         version: 3.1146.0(@aws-sdk/client-dynamodb@3.1146.0)
       '@hono/aws-lambda':
-        specifier: ^1.0.0
-        version: 1.0.0(hono@4.13.12)
+        specifier: ^1.0.3
+        version: 1.0.3(hono@4.13.12)
       aws-cdk-lib:
         specifier: 2.272.0
         version: 2.272.0(constructs@10.8.1)
@@ -564,11 +564,11 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@hono/aws-lambda@1.0.0':
-    resolution: {integrity: sha512-9BbwTKwM0kLrEA6UH2i2BZhxTWrhDozRTp0y0GKKA+JedalgQ0Rw/7fnL8x0lc8EnXJQRvwRu2Nn78zNwMRODQ==}
+  '@hono/aws-lambda@1.0.3':
+    resolution: {integrity: sha512-EIj0KgAhUXtd2tIIWDyql9nEwFer+DzliaSW9lKA+zlkKnxR6NmzgGZgbctiDhH5yrzEWRBayFu7beR6BYM35A==}
     engines: {node: '>=16.9.0'}
     peerDependencies:
-      hono: '>=4.13.9'
+      hono: '>=4.13.9 || ^5.0.0-0'
 
   '@jridgewell/resolve-uri@3.1.2':
     resolution: {integrity: sha512-bRISgCIjP20/tbWSPWMEi54QVPRZExkuD9lJL+UIxUKtwVJA8wW1Trb1jMs1RFXo1CBTNZ/5hpC9QvmKWdopKw==}
@@ -1489,7 +1489,7 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
-  '@hono/aws-lambda@1.0.0(hono@4.13.12)':
+  '@hono/aws-lambda@1.0.3(hono@4.13.12)':
     dependencies:
       hono: 4.13.12
 
