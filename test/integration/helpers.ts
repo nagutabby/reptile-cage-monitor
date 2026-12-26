@@ -23,7 +23,8 @@ export async function createMonitorTable(tableName: string): Promise<void> {
     BillingMode: "PAY_PER_REQUEST",
   }));
   // CreateTable 直後は CREATING のため、ACTIVE になるまで待つ
-  await waitUntilTableExists({ client, maxWaitTime: 30 }, { TableName: tableName });
+  // waiter の再確認間隔は既定で20秒あり、beforeAll の制限時間(10秒)を超えるので短くする
+  await waitUntilTableExists({ client, maxWaitTime: 30, minDelay: 1, maxDelay: 2 }, { TableName: tableName });
 }
 
 // エミュレータの host:port。IoT Data Plane のエンドポイントとして Lambda に渡す
