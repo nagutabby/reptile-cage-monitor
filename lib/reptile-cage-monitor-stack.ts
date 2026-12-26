@@ -56,6 +56,7 @@ export interface ReptileCageMonitorStackProps extends cdk.StackProps {
   readonly dashboardAdditionalHostedZoneName?: string;
   readonly lineTokenParameterName?: string;
   readonly lineToParameterName?: string;
+  readonly lineSecretParameterName?: string;
 }
 
 export class ReptileCageMonitorStack extends cdk.Stack {
@@ -253,6 +254,7 @@ export class ReptileCageMonitorStack extends cdk.Stack {
     const parameterArn = (name: string) => this.formatArn({
       service: "ssm", resource: "parameter", resourceName: name.replace(/^\/+/, ""),
     });
+    const lineSecretParameterName = props.lineSecretParameterName ?? "/reptile-cage-monitor/line/channel-secret";
     const ingestFunction = new lambdaNodejs.NodejsFunction(this, "Ingest", {
       entry: path.join(__dirname, "..", "lambda", "ingest.ts"),
       handler: "handler",
@@ -276,6 +278,50 @@ export class ReptileCageMonitorStack extends cdk.Stack {
       resources: ["*"],
       conditions: { StringEquals: { "kms:ViaService": `ssm.${this.region}.amazonaws.com` } },
     }));
+
+    const makeNotificationFunction = (constructId: string, entry: string, parameterNames: Record<string, string>) => {
+      const fn = new lambdaNodejs.NodejsFunction(this, constructId, {
+        entry: path.join(__dirname, "..", "lambda", entry),
+        handler: "handler",
+        runtime: LAMBDA_RUNTIME,
+        timeout: cdk.Duration.seconds(30),
+        environment: { TABLE_NAME: table.tableName, ...parameterNames },
+        bundling: { minify: true, sourceMap: true, target: "node24" },
+        logGroup: makeLogGroup(constructId),
+      });
+      table.grantReadWriteData(fn);
+      fn.addToRolePolicy(new iam.PolicyStatement({
+        actions: ["ssm:GetParameter"],
+        resources: Object.values(parameterNames).map(parameterArn),
+      }));
+      fn.addToRolePolicy(new iam.PolicyStatement({
+        actions: ["kms:Decrypt"],
+        resources: ["*"],
+        conditions: { StringEquals: { "kms:ViaService": `ssm.${this.region}.amazonaws.com` } },
+      }));
+      return fn;
+    };
+    const lineParameters = {
+      LINE_TOKEN_PARAMETER: lineTokenParameterName,
+      LINE_TO_ID_PARAMETER: lineToParameterName,
+    };
+
+    // M5Stack からのデータが途絶えていないかを AWS 側で確認する
+    new events.Rule(this, "DeviceWatchdogSchedule", {
+      schedule: events.Schedule.rate(cdk.Duration.minutes(1)),
+      targets: [new eventTargets.LambdaFunction(makeNotificationFunction("DeviceWatchdog", "watchdog.ts", lineParameters))],
+    });
+
+    // LINE のミュートボタンを受け取る。認証は関数内の署名検証で行う
+    api.addRoutes({
+      path: "/line/webhook",
+      methods: [apigwv2.HttpMethod.POST],
+      integration: new apigwv2Integrations.HttpLambdaIntegration("LineWebhookIntegration", makeNotificationFunction(
+        "LineWebhook",
+        "line-webhook.ts",
+        { ...lineParameters, LINE_CHANNEL_SECRET_PARAMETER: lineSecretParameterName },
+      )),
+    });
 
     const apiFunction = new lambdaNodejs.NodejsFunction(this, "ApiFunction", {
       entry: path.join(__dirname, "..", "lambda", "api.ts"),
@@ -572,6 +618,8 @@ export class ReptileCageMonitorStack extends cdk.Stack {
     new cdk.CfnOutput(this, "ReadingsTableName", { value: table.tableName });
     new cdk.CfnOutput(this, "LineTokenParameter", { value: lineTokenParameterName });
     new cdk.CfnOutput(this, "LineToParameter", { value: lineToParameterName });
+    new cdk.CfnOutput(this, "LineSecretParameter", { value: lineSecretParameterName });
+    new cdk.CfnOutput(this, "LineWebhookUrl", { value: `${api.apiEndpoint}/line/webhook` });
     new cdk.CfnOutput(this, "FailureBucket", { value: failures.bucketName });
   }
 

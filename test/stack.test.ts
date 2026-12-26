@@ -43,6 +43,10 @@ describe("ReptileCageMonitor stack", () => {
     const historyRoute = routes.find((resource) => resource.Properties?.RouteKey === "GET /api/{proxy+}");
     const airConditionerRoute = routes.find((resource) => resource.Properties?.RouteKey === "POST /control/air-conditioner");
     expect(routes.some((resource) => resource.Properties?.RouteKey === "POST /control/light")).toBe(false);
+    const lineWebhookRoute = routes.find((resource) => resource.Properties?.RouteKey === "POST /line/webhook");
+    expect(lineWebhookRoute?.Properties).toMatchObject({ AuthorizationType: "NONE" });
+    expect(JSON.stringify(template)).toContain("/reptile-cage-monitor/line/channel-secret");
+    Template.fromStack(stack).hasResourceProperties("AWS::Events::Rule", { ScheduleExpression: "rate(1 minute)" });
     expect(historyRoute?.Properties).toMatchObject({ AuthorizationType: "NONE" });
     expect(airConditionerRoute?.Properties).toMatchObject({ AuthorizationType: "JWT" });
     expect(JSON.stringify(template)).not.toContain("air-conditioner-presets");

@@ -59,6 +59,7 @@ beforeEach(async () => {
   lineRequests = [];
   lineStatus = 200;
   await ddb.send(new DeleteCommand({ TableName: TABLE_NAME, Key: ALERT_KEY }));
+  await ddb.send(new DeleteCommand({ TableName: TABLE_NAME, Key: { pk: "MUTE", sk: "environment" } }));
 });
 
 describe("LINE alerts against AWS Emulator", () => {
@@ -72,7 +73,7 @@ describe("LINE alerts against AWS Emulator", () => {
     expect((init.headers as Record<string, string>).Authorization).toBe(`Bearer ${LINE_TOKEN}`);
     const body = JSON.parse(init.body as string);
     expect(body.to).toBe(LINE_TO);
-    expect(body.messages[0].text).toContain("温度: 35.0C");
+    expect(body.messages[0].altText).toContain("温度: 35.0C");
 
     expect(await alertState()).toMatchObject({ is_abnormal: true });
     expect((await alertState())?.last_alert_at).toBeGreaterThan(Date.now() - 60_000);
@@ -126,7 +127,23 @@ describe("LINE alerts against AWS Emulator", () => {
     await ingest.handler(event(27, 95));
 
     expect(lineRequests).toHaveLength(1);
-    expect(JSON.parse(lineRequests[0].init.body as string).messages[0].text).toContain("湿度: 95%");
+    expect(JSON.parse(lineRequests[0].init.body as string).messages[0].altText).toContain("湿度: 95%");
+  });
+
+  it("sends nothing while muted and notifies again once the mute has expired", async () => {
+    const { mute } = await import("../../lambda/mute");
+    await mute("environment", 1, Date.now());
+    await ingest.handler(event(35));
+    expect(lineRequests).toHaveLength(0);
+    expect(await alertState()).toMatchObject({ is_abnormal: true });
+
+    await mute("environment", 1, Date.now() + 1);
+    await ddb.send(new PutCommand({
+      TableName: TABLE_NAME,
+      Item: { pk: "MUTE", sk: "environment", muted_until: Date.now() - 1, pressed_at: 0 },
+    }));
+    await ingest.handler(event(36));
+    expect(lineRequests).toHaveLength(1);
   });
 
   it("ignores a reading older than the one already evaluated", async () => {

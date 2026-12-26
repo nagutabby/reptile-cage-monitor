@@ -43,4 +43,7 @@ new ReptileCageMonitorStack(app, "ReptileCageMonitor", {
   ...(app.node.tryGetContext("lineToParameterName")
     ? { lineToParameterName: context("lineToParameterName") }
     : {}),
+  ...(app.node.tryGetContext("lineSecretParameterName")
+    ? { lineSecretParameterName: context("lineSecretParameterName") }
+    : {}),
 });

@@ -74,7 +74,17 @@ aws ssm put-parameter --region ap-northeast-1 --name /reptile-cage-monitor/line/
 aws ssm put-parameter --region ap-northeast-1 --name /reptile-cage-monitor/line/to-id --type SecureString --tier Standard --value "$LINE_TO_ID" --overwrite
 ```
 
-別の名前を使う場合は`lineTokenParameterName`と`lineToParameterName`をCDK contextで指定します。関数ロールにはその2つのパラメーターの読み取り権限だけを付与します。
+ミュートボタンを使うには、次の設定も必要です。
+
+1. LINE DevelopersコンソールのMessaging APIチャネルにある「チャネルシークレット」を登録します。
+
+   ```sh
+   aws ssm put-parameter --region ap-northeast-1 --name /reptile-cage-monitor/line/channel-secret --type SecureString --tier Standard --value "$LINE_CHANNEL_SECRET" --overwrite
+   ```
+
+2. 同じコンソールの「Webhook URL」にCDK出力`LineWebhookUrl`を設定し、「Webhookの利用」をオンにします。
+
+別の名前を使う場合は`lineTokenParameterName`、`lineToParameterName`、`lineSecretParameterName`をCDK contextで指定します。関数ロールには、その関数が使うパラメーターの読み取り権限だけを付与します。
 
 ## 機器仕様
 
@@ -83,6 +93,8 @@ aws ssm put-parameter --region ap-northeast-1 --name /reptile-cage-monitor/line/
 - 温度が32°C未満ならヒーターON、32°C以上ならOFFです。3分を超えて新しい温度を受け取れない場合はヒーターONにします。
 - 新しいShadowにライト状態がない場合、ヒーター処理が現時刻に合うライト状態を初期設定します。ライトの予定制御はJST 7:00 ON、19:00 OFFで、手動操作は次の予定時刻まで有効です。
 - 24–32°C、湿度30–70%から外れた最初の値でLINE通知し、異常が続く場合は1時間間隔で再通知します。機器同期通知は実装しません。
+- センサーまたはコントローラーからのデータが30分以上届かないとLINE通知します。EventBridgeが1分ごとにAWS側の受信時刻を確認し、同じ機器の通知は1時間空けます。IRコントローラーは操作時しか送信しないので監視しません。
+- LINE通知の「1日」「3日」「5日」ボタンで、通知の種類（温湿度の異常、センサーのデータ途絶、コントローラーのデータ途絶）ごとにミュートできます。ミュートすると受け付けた旨を返信します。後から押したボタンが優先されます。
 
 ## コスト
 

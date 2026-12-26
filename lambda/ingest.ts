@@ -1,4 +1,3 @@
-import { GetParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
 import {
   GetCommand,
   PutCommand,
@@ -7,22 +6,15 @@ import {
 import { ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
 import type { IoTEvent } from "aws-lambda";
 import { ddb, requireTableName } from "./database";
+import { recordHeartbeat } from "./heartbeat";
+import { pushAlert } from "./line";
+import { isMuted } from "./mute";
 
 const TEMP_MIN_C = 24;
 const TEMP_MAX_C = 32;
 const HUMIDITY_MIN = 30;
 const HUMIDITY_MAX = 70;
 const ALERT_RESEND_MS = 60 * 60 * 1000;
-const ssm = new SSMClient({ region: process.env.AWS_REGION });
-
-let lineConfig: { token: string; to: string } | undefined;
-
-function required(name: string): string {
-  const value = process.env[name];
-  if (!value) throw new Error(`Missing environment variable: ${name}`);
-  return value;
-}
-
 export function normalizeRecordedAt(value: string): string | null {
   if (!/(?:Z|[+-]\d{2}:\d{2})$/i.test(value)) return null;
   const parsed = new Date(value);
@@ -62,38 +54,6 @@ export function parseTelemetry(value: unknown): (Telemetry & { recorded_at: stri
   };
 }
 
-async function getLineConfig(): Promise<{ token: string; to: string }> {
-  if (lineConfig) return lineConfig;
-  const [token, destination] = await Promise.all([
-    ssm.send(new GetParameterCommand({
-      Name: required("LINE_TOKEN_PARAMETER"),
-      WithDecryption: true,
-    })),
-    ssm.send(new GetParameterCommand({
-      Name: required("LINE_TO_ID_PARAMETER"),
-      WithDecryption: true,
-    })),
-  ]);
-  const tokenValue = token.Parameter?.Value;
-  const toValue = destination.Parameter?.Value;
-  if (!tokenValue || !toValue) throw new Error("LINE notification settings are missing");
-  lineConfig = { token: tokenValue, to: toValue };
-  return lineConfig;
-}
-
-async function pushLine(message: string): Promise<void> {
-  const config = await getLineConfig();
-  const response = await fetch("https://api.line.me/v2/bot/message/push", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${config.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ to: config.to, messages: [{ type: "text", text: message }] }),
-  });
-  if (!response.ok) throw new Error(`LINE push failed with status ${response.status}`);
-}
-
 interface AlertState {
   is_abnormal?: boolean;
   last_alert_at?: number;
@@ -118,7 +78,7 @@ export function shouldNotify(
   );
 }
 
-function alertMessage(telemetry: Telemetry): string {
+function environmentMessage(telemetry: Telemetry): string {
   return [
     "[異常値検知] ヒョウモントカゲモドキ ケージ",
     `温度: ${telemetry.temp_c?.toFixed(1) ?? "--"}C / 湿度: ${telemetry.humidity?.toFixed(0) ?? "--"}%`,
@@ -137,7 +97,8 @@ async function evaluateAndNotify(telemetry: Telemetry & { recorded_at: string })
     if (previous?.evaluated_at && previous.evaluated_at >= telemetry.recorded_at) return;
 
     const lastAlertAt = previous?.last_alert_at;
-    const notify = shouldNotify(abnormalNow, previous, now);
+    // ミュート中は通知時刻を更新せず、解除後の最初の異常値で通知できるようにする
+    const notify = shouldNotify(abnormalNow, previous, now) && !(await isMuted("environment", now));
     const next: AlertState & { pk: string; sk: string } = {
       ...key,
       is_abnormal: abnormalNow,
@@ -163,7 +124,7 @@ async function evaluateAndNotify(telemetry: Telemetry & { recorded_at: string })
 
     if (!notify) return;
     try {
-      await pushLine(alertMessage(telemetry));
+      await pushAlert("environment", environmentMessage(telemetry));
     } catch (error) {
       try {
         await ddb.send(new PutCommand({
@@ -191,6 +152,7 @@ async function evaluateAndNotify(telemetry: Telemetry & { recorded_at: string })
 async function saveTelemetry(value: unknown): Promise<void> {
   const telemetry = parseTelemetry(value);
   if (!telemetry) throw new Error("Invalid telemetry event");
+  await recordHeartbeat("sensor", Date.now());
   const key = {
     pk: "READINGS",
     sk: `R#${telemetry.recorded_at}#${telemetry.event_id}`,
@@ -254,6 +216,7 @@ async function saveState(value: unknown): Promise<void> {
     typeof state.is_light_on !== "boolean" ||
     typeof state.is_heater_on !== "boolean"
   ) throw new Error("Invalid device state event");
+  await recordHeartbeat("controller", Date.now());
 
   try {
     await ddb.send(new PutCommand({
@@ -273,6 +236,14 @@ async function saveState(value: unknown): Promise<void> {
   } catch (error) {
     if (!(error instanceof ConditionalCheckFailedException)) throw error;
   }
+}
+
+export function reportedTimestamp(metadata: unknown): number | null {
+  const reported = (metadata as { reported?: Record<string, { timestamp?: unknown }> } | undefined)?.reported;
+  const seconds = Object.values(reported ?? {})
+    .map((field) => field?.timestamp)
+    .filter((timestamp): timestamp is number => Number.isInteger(timestamp));
+  return seconds.length === 0 ? null : Math.max(...seconds) * 1000;
 }
 
 async function saveShadow(value: unknown): Promise<void> {
@@ -295,6 +266,9 @@ async function saveShadow(value: unknown): Promise<void> {
   if (fields.some((field) => field !== undefined && typeof field !== "boolean")) {
     throw new Error("Invalid shadow state values");
   }
+  // Lambda が desired を書いても届いた扱いにしないよう、機器が更新する reported の時刻だけを見る
+  const reportedAt = reportedTimestamp(current?.metadata);
+  if (reportedAt !== null) await recordHeartbeat("controller", reportedAt);
   try {
     await ddb.send(new PutCommand({
       TableName: requireTableName(),
