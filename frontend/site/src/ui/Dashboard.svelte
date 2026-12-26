@@ -25,8 +25,8 @@
   const rangeDebounceMs = 500;
   const tempMin = 24;
   const tempMax = 32;
-  const humidityMin = 40;
-  const humidityMax = 90;
+  const humidityMin = 30;
+  const humidityMax = 70;
   let config = $state<PublicConfig | null>(null);
   let idToken = $state<string | null>(null);
   let email = $state<string | null>(null);

@@ -3,10 +3,11 @@ import { isAbnormal, parseTelemetry, shouldNotify } from "../lambda/ingest";
 
 describe("LINE environment alerts", () => {
   it("keeps the configured temperature and humidity limits inclusive", () => {
-    expect(isAbnormal({ temp_c: 24, humidity: 40 })).toBe(false);
-    expect(isAbnormal({ temp_c: 32, humidity: 90 })).toBe(false);
+    expect(isAbnormal({ temp_c: 24, humidity: 30 })).toBe(false);
+    expect(isAbnormal({ temp_c: 32, humidity: 70 })).toBe(false);
     expect(isAbnormal({ temp_c: 23.9, humidity: 60 })).toBe(true);
-    expect(isAbnormal({ temp_c: 30, humidity: 90.1 })).toBe(true);
+    expect(isAbnormal({ temp_c: 30, humidity: 70.1 })).toBe(true);
+    expect(isAbnormal({ temp_c: 30, humidity: 29.9 })).toBe(true);
   });
 
   it("ignores fields that were not reported", () => {

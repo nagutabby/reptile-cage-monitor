@@ -10,8 +10,8 @@ import { ddb, requireTableName } from "./database";
 
 const TEMP_MIN_C = 24;
 const TEMP_MAX_C = 32;
-const HUMIDITY_MIN = 40;
-const HUMIDITY_MAX = 90;
+const HUMIDITY_MIN = 30;
+const HUMIDITY_MAX = 70;
 const ALERT_RESEND_MS = 60 * 60 * 1000;
 const ssm = new SSMClient({ region: process.env.AWS_REGION });
 
