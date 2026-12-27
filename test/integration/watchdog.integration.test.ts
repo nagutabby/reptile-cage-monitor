@@ -83,13 +83,13 @@ describe("device watchdog against AWS Emulator", () => {
     expect(messages[0]).toContain("コントローラー(M5Stack)");
   });
 
-  it("does not repeat the same alert within an hour, even after a recovery", async () => {
+  it("does not repeat the same alert within two hours, even after a recovery", async () => {
     await put("controller", { received_at: ago(1) });
-    await put("sensor", { received_at: ago(40), last_alert_at: ago(59) });
+    await put("sensor", { received_at: ago(40), last_alert_at: ago(119) });
     await watchdog.handler();
     expect(messages).toHaveLength(0);
 
-    await put("sensor", { received_at: ago(40), last_alert_at: ago(60) });
+    await put("sensor", { received_at: ago(40), last_alert_at: ago(120) });
     await watchdog.handler();
     await watchdog.handler();
     expect(messages).toHaveLength(1);
@@ -103,6 +103,27 @@ describe("device watchdog against AWS Emulator", () => {
 
     expect(messages).toHaveLength(1);
     expect(messages[0]).toContain("コントローラー");
+  });
+
+  it("records the outage even while muted and closes it when data returns", async () => {
+    const { getEvent } = await import("../../lambda/events");
+    const { recordHeartbeat } = await import("../../lambda/heartbeat");
+    const lastSeen = ago(45);
+    await put("sensor", { received_at: lastSeen });
+    await put("controller", { received_at: ago(1) });
+    await mute("offline-sensor", 1, Date.now());
+    await watchdog.handler();
+    await watchdog.handler();
+
+    const id = `${lastSeen}-offline-sensor`;
+    expect(messages).toHaveLength(0);
+    expect(await getEvent(id)).toMatchObject({ type: "offline-sensor", started_at: lastSeen });
+    expect((await getEvent(id))?.ended_at).toBeUndefined();
+
+    const back = Date.now();
+    await recordHeartbeat("sensor", back);
+    await recordHeartbeat("sensor", back + MINUTE_MS);
+    expect((await getEvent(id))?.ended_at).toBe(back);
   });
 
   it("releases the reservation when LINE fails so the next check resends", async () => {

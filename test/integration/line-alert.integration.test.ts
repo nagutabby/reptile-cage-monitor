@@ -7,7 +7,7 @@ const TABLE_NAME = "integration-alert-data";
 const LINE_TOKEN = "integration-line-token";
 const LINE_TO = "integration-line-destination";
 const ALERT_KEY = { pk: "ALERT", sk: "ENVIRONMENT" };
-const HOUR_MS = 60 * 60 * 1000;
+const RESEND_MS = 2 * 60 * 60 * 1000;
 
 type Ingest = typeof import("../../lambda/ingest");
 type Database = typeof import("../../lambda/database");
@@ -32,6 +32,7 @@ beforeAll(async () => {
   process.env.TABLE_NAME = TABLE_NAME;
   process.env.LINE_TOKEN_PARAMETER = "/integration/line/token";
   process.env.LINE_TO_ID_PARAMETER = "/integration/line/to";
+  process.env.DASHBOARD_URL = "https://monitor.example.com";
   ingest = await import("../../lambda/ingest");
   ({ ddb } = await import("../../lambda/database"));
 
@@ -86,28 +87,28 @@ describe("LINE alerts against AWS Emulator", () => {
     expect(await alertState()).toMatchObject({ is_abnormal: false });
   });
 
-  it("suppresses repeats within an hour and resends after it", async () => {
+  it("suppresses repeats within two hours and resends after that", async () => {
     await ingest.handler(event(35));
     const firstAlertAt = (await alertState())?.last_alert_at as number;
     await ingest.handler(event(36));
     expect(lineRequests).toHaveLength(1);
     expect((await alertState())?.last_alert_at).toBe(firstAlertAt);
 
-    // 前回の通知を 1 時間前にずらす
+    // 前回の通知を 2 時間前にずらす
     await ddb.send(new PutCommand({
       TableName: TABLE_NAME,
-      Item: { ...(await alertState()), last_alert_at: Date.now() - HOUR_MS - 1_000 },
+      Item: { ...(await alertState()), last_alert_at: Date.now() - RESEND_MS - 1_000 },
     }));
     await ingest.handler(event(37));
     expect(lineRequests).toHaveLength(2);
     expect((await alertState())?.last_alert_at).toBeGreaterThan(firstAlertAt);
   });
 
-  it("keeps suppressing just inside the one-hour window", async () => {
+  it("keeps suppressing just inside the two-hour window", async () => {
     await ingest.handler(event(35));
     await ddb.send(new PutCommand({
       TableName: TABLE_NAME,
-      Item: { ...(await alertState()), last_alert_at: Date.now() - HOUR_MS + 30_000 },
+      Item: { ...(await alertState()), last_alert_at: Date.now() - RESEND_MS + 30_000 },
     }));
 
     await ingest.handler(event(36));
@@ -121,6 +122,27 @@ describe("LINE alerts against AWS Emulator", () => {
     await ingest.handler(event(35));
 
     expect(lineRequests).toHaveLength(2);
+  });
+
+  it("records one event per episode and links to it from the message", async () => {
+    const { listEvents } = await import("../../lambda/events");
+    const first = event(35);
+    await ingest.handler(first);
+    await ingest.handler(event(36));
+    const startedAt = Date.parse(`${first.observed_at.slice(0, 19)}Z`);
+    const id = `${startedAt}-environment`;
+    const newest = async () => (await listEvents(1))[0];
+    expect(await newest()).toMatchObject({ id, temp_c: 35, humidity: 60 });
+    expect((await newest()).ended_at).toBeUndefined();
+
+    const message = JSON.parse(lineRequests[0].init.body as string).messages[0];
+    expect(message.contents.footer.contents[0].action).toEqual({
+      type: "uri", label: "Webで確認", uri: `https://monitor.example.com/?event=${id}`,
+    });
+
+    const recovered = event(27, 50);
+    await ingest.handler(recovered);
+    expect((await newest()).ended_at).toBe(Date.parse(`${recovered.observed_at.slice(0, 19)}Z`));
   });
 
   it("alerts on humidity alone", async () => {
@@ -176,7 +198,7 @@ describe("LINE alerts against AWS Emulator", () => {
     const previous = await alertState();
     await ddb.send(new PutCommand({
       TableName: TABLE_NAME,
-      Item: { ...previous, last_alert_at: Date.now() - HOUR_MS - 1_000 },
+      Item: { ...previous, last_alert_at: Date.now() - RESEND_MS - 1_000 },
     }));
     const staleAlertAt = (await alertState())?.last_alert_at;
 

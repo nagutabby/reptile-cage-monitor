@@ -47,6 +47,7 @@ describe("ReptileCageMonitor stack", () => {
     expect(lineWebhookRoute?.Properties).toMatchObject({ AuthorizationType: "NONE" });
     expect(JSON.stringify(template)).toContain("/reptile-cage-monitor/line/channel-secret");
     Template.fromStack(stack).hasResourceProperties("AWS::Events::Rule", { ScheduleExpression: "rate(1 minute)" });
+    expect(JSON.stringify(template)).toContain("DASHBOARD_URL");
     expect(historyRoute?.Properties).toMatchObject({ AuthorizationType: "NONE" });
     expect(airConditionerRoute?.Properties).toMatchObject({ AuthorizationType: "JWT" });
     expect(JSON.stringify(template)).not.toContain("air-conditioner-presets");

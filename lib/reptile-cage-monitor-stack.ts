@@ -307,9 +307,10 @@ export class ReptileCageMonitorStack extends cdk.Stack {
     };
 
     // M5Stack からのデータが途絶えていないかを AWS 側で確認する
+    const watchdogFunction = makeNotificationFunction("DeviceWatchdog", "watchdog.ts", lineParameters);
     new events.Rule(this, "DeviceWatchdogSchedule", {
       schedule: events.Schedule.rate(cdk.Duration.minutes(1)),
-      targets: [new eventTargets.LambdaFunction(makeNotificationFunction("DeviceWatchdog", "watchdog.ts", lineParameters))],
+      targets: [new eventTargets.LambdaFunction(watchdogFunction)],
     });
 
     // LINE のミュートボタンを受け取る。認証は関数内の署名検証で行う
@@ -543,6 +544,10 @@ export class ReptileCageMonitorStack extends cdk.Stack {
       minimumProtocolVersion: cloudfront.SecurityPolicyProtocol.TLS_V1_2_2021,
       enableIpv6: true,
     });
+
+    // LINE 通知に載せる画面のリンク
+    const dashboardUrl = `https://${props.dashboardDomainName ?? distribution.distributionDomainName}`;
+    for (const fn of [ingestFunction, watchdogFunction]) fn.addEnvironment("DASHBOARD_URL", dashboardUrl);
 
     const astroClientResource = astroClient.node.defaultChild as cognito.CfnUserPoolClient;
     astroClientResource.addPropertyOverride("CallbackURLs", [

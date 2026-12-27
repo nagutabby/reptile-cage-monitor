@@ -24,14 +24,14 @@ describe("LINE environment alerts", () => {
     expect(parseTelemetry({ ...base, temp_c: "27" })).toBeNull();
   });
 
-  it("notifies on an abnormal transition and every hour while it continues", () => {
+  it("notifies on an abnormal transition and every two hours while it continues", () => {
     const lastAlertAt = 1_000_000;
     const previous = { is_abnormal: true, last_alert_at: lastAlertAt };
 
     expect(shouldNotify(true, undefined, lastAlertAt)).toBe(true);
     expect(shouldNotify(true, { ...previous, is_abnormal: false }, lastAlertAt + 1)).toBe(true);
-    expect(shouldNotify(true, previous, lastAlertAt + 3_599_999)).toBe(false);
-    expect(shouldNotify(true, previous, lastAlertAt + 3_600_000)).toBe(true);
-    expect(shouldNotify(false, previous, lastAlertAt + 3_600_000)).toBe(false);
+    expect(shouldNotify(true, previous, lastAlertAt + 7_199_999)).toBe(false);
+    expect(shouldNotify(true, previous, lastAlertAt + 7_200_000)).toBe(true);
+    expect(shouldNotify(false, previous, lastAlertAt + 7_200_000)).toBe(false);
   });
 });

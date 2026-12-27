@@ -34,7 +34,7 @@ export function formatJst(time: number): string {
 }
 
 /** 本文の下に、その種類の通知をミュートするボタンを並べたメッセージ */
-export function alertMessage(type: AlertType, text: string) {
+export function alertMessage(type: AlertType, text: string, link?: string) {
   return {
     type: "flex",
     altText: text.slice(0, 400),
@@ -50,6 +50,7 @@ export function alertMessage(type: AlertType, text: string) {
         layout: "vertical",
         spacing: "sm",
         contents: [
+          ...(link ? [{ type: "button", style: "primary", height: "sm", action: { type: "uri", label: "Webで確認", uri: link } }] : []),
           { type: "text", text: `「${ALERT_TYPES[type]}」の通知をミュート`, wrap: true, size: "xs", color: "#888888" },
           {
             type: "box",
@@ -86,8 +87,8 @@ async function send(endpoint: "push" | "reply", body: (to: string) => object): P
   if (!response.ok) throw new Error(`LINE ${endpoint} failed with status ${response.status}`);
 }
 
-export async function pushAlert(type: AlertType, text: string): Promise<void> {
-  await send("push", (to) => ({ to, messages: [alertMessage(type, text)] }));
+export async function pushAlert(type: AlertType, text: string, link?: string): Promise<void> {
+  await send("push", (to) => ({ to, messages: [alertMessage(type, text, link)] }));
 }
 
 export async function replyText(replyToken: string, text: string): Promise<void> {

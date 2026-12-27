@@ -3,6 +3,7 @@ import { Hono, type MiddlewareHandler } from "hono";
 import { handle } from "@hono/aws-lambda";
 import { ddb, requireTableName } from "./database";
 import { setAirConditioner } from "./air-conditioner-control";
+import { getEvent, listEvents, type EventRecord } from "./events";
 
 export interface ReadingRecord {
   id: number | string;
@@ -22,8 +23,19 @@ export interface LatestReading {
   battery_recorded_at: string | null;
 }
 
+export interface EventResponse {
+  id: string;
+  type: EventRecord["type"];
+  started_at: string;
+  ended_at: string | null;
+  temp_c: number | null;
+  humidity: number | null;
+}
+
 export interface ApiDependencies {
-  listReadings(minutes: number): Promise<ReadingRecord[]>;
+  listReadings(minutes: number, end?: Date): Promise<ReadingRecord[]>;
+  listEvents(): Promise<EventRecord[]>;
+  getEvent(id: string): Promise<EventRecord | null>;
   getDeviceState(): Promise<DeviceState>;
   getLatestReading(): Promise<LatestReading>;
   setAirConditioner(settings: AirConditionerSettings): Promise<SetAirConditionerResult>;
@@ -64,8 +76,8 @@ export interface SetAirConditionerResult {
 }
 
 type ReadingsQueryInput = {
-  in: { query: { minutes?: string | string[] } };
-  out: { query: { minutes: number } };
+  in: { query: { minutes?: string; end?: string } };
+  out: { query: { minutes: number; end?: string } };
 };
 
 type AirConditionerBodyInput = {
@@ -97,7 +109,11 @@ const validateReadingsQuery: MiddlewareHandler<{}, "/api/readings", ReadingsQuer
   if (!Number.isInteger(minutes) || minutes < 30 || minutes > 4_320) {
     return context.json({ error: "minutes must be between 30 and 4320" }, 400);
   }
-  context.req.addValidatedData("query", { minutes });
+  const end = context.req.query("end");
+  if (end !== undefined && !Number.isFinite(Date.parse(end))) {
+    return context.json({ error: "end must be an ISO 8601 time" }, 400);
+  }
+  context.req.addValidatedData("query", { minutes, ...(end === undefined ? {} : { end }) });
   await next();
 };
 
@@ -114,6 +130,17 @@ const validateAirConditionerBody: MiddlewareHandler<{}, "/control/air-conditione
   await next();
 };
 
+function eventResponse(event: EventRecord): EventResponse {
+  return {
+    id: event.id,
+    type: event.type,
+    started_at: isoSeconds(new Date(event.started_at)),
+    ended_at: event.ended_at === undefined ? null : isoSeconds(new Date(event.ended_at)),
+    temp_c: event.temp_c ?? null,
+    humidity: event.humidity ?? null,
+  };
+}
+
 export function createApi(dependencies: ApiDependencies) {
   return new Hono()
     .get("/healthz", (context) => context.json({ status: "ok" }))
@@ -121,8 +148,13 @@ export function createApi(dependencies: ApiDependencies) {
       "Cache-Control": "public, max-age=300",
     }))
     .get("/api/readings", validateReadingsQuery, async (context) => {
-      const { minutes } = context.req.valid("query");
-      return context.json(await dependencies.listReadings(minutes));
+      const { minutes, end } = context.req.valid("query");
+      return context.json(await dependencies.listReadings(minutes, end === undefined ? undefined : new Date(end)));
+    })
+    .get("/api/events", async (context) => context.json((await dependencies.listEvents()).map(eventResponse)))
+    .get("/api/events/:id", async (context) => {
+      const event = await dependencies.getEvent(context.req.param("id"));
+      return event ? context.json(eventResponse(event), 200) : context.json({ error: "event not found" }, 404);
     })
     .get("/api/device_state", async (context) => context.json(await dependencies.getDeviceState()))
     .get("/api/latest_reading", async (context) => context.json(await dependencies.getLatestReading()))
@@ -135,8 +167,8 @@ function isoSeconds(value: Date): string {
   return `${value.toISOString().slice(0, 19)}+00:00`;
 }
 
-async function listReadings(minutes: number): Promise<ReadingRecord[]> {
-  const now = new Date();
+async function listReadings(minutes: number, end?: Date): Promise<ReadingRecord[]> {
+  const now = end ?? new Date();
   const cutoff = new Date(now.getTime() - minutes * 60_000);
   const firstKey = `R#${cutoff.toISOString().slice(0, 19)}Z#`;
   const lastKey = `R#${now.toISOString().slice(0, 19)}Z#~`;
@@ -204,6 +236,8 @@ async function getDeviceState(): Promise<DeviceState> {
 
 export const app = createApi({
   listReadings,
+  listEvents: () => listEvents(),
+  getEvent,
   getDeviceState,
   getLatestReading,
   setAirConditioner,

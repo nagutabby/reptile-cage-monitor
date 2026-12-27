@@ -1,12 +1,12 @@
 import { ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
 import { GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { ddb, requireTableName } from "./database";
-import { DEVICES, heartbeatKey, type Device } from "./heartbeat";
+import { eventUrl, openEvent } from "./events";
+import { DEVICES, heartbeatKey, OFFLINE_AFTER_MS, type Device } from "./heartbeat";
 import { formatJst, pushAlert } from "./line";
 import { isMuted } from "./mute";
 
-export const OFFLINE_AFTER_MS = 30 * 60 * 1000;
-export const OFFLINE_RESEND_MS = 60 * 60 * 1000;
+export const OFFLINE_RESEND_MS = 2 * 60 * 60 * 1000;
 
 const DEVICE_NAMES: Record<Device, string> = { sensor: "センサー", controller: "コントローラー" };
 
@@ -42,9 +42,15 @@ async function check(device: Device, now: number): Promise<void> {
   }
   if (now - lastSeen < OFFLINE_AFTER_MS) return;
   const type = `offline-${device}` as const;
+  try {
+    await openEvent(type, lastSeen);
+  } catch (error) {
+    // 記録に失敗しても通知は送る
+    console.error("Could not record the offline event", error);
+  }
   if (await isMuted(type, now)) return;
 
-  // 送信前に通知時刻を予約し、同時実行や1時間以内の再通知を防ぐ
+  // 送信前に通知時刻を予約し、同時実行や2時間以内の再通知を防ぐ
   try {
     await ddb.send(new UpdateCommand({
       TableName: requireTableName(),
@@ -59,7 +65,7 @@ async function check(device: Device, now: number): Promise<void> {
   }
 
   try {
-    await pushAlert(type, offlineMessage(device, heartbeat?.received_at));
+    await pushAlert(type, offlineMessage(device, heartbeat?.received_at), eventUrl(type, lastSeen));
   } catch (error) {
     // 送れなかった場合は予約を戻し、次の確認で再送する
     const previous = heartbeat?.last_alert_at;

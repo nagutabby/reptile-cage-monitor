@@ -3,9 +3,17 @@ import { createApi, type AirConditionerSettings } from "../lambda/api";
 
 const airConditionerSettings: AirConditionerSettings = { power: true, mode: "cool", temp_c: 27, fan: "auto", swing_v: "off" };
 
+const event = {
+  id: "1790726400000-offline-sensor",
+  type: "offline-sensor" as const,
+  started_at: Date.parse("2026-09-30T00:00:00Z"),
+};
+
 function testApi() {
   const dependencies = {
     listReadings: vi.fn(async () => [{ id: 1, temp_c: 27.2, humidity: 52, recorded_at: "2026-09-30T00:00:00+00:00" }]),
+    listEvents: vi.fn(async () => [event]),
+    getEvent: vi.fn(async (id: string) => (id === event.id ? event : null)),
     getDeviceState: vi.fn(async () => ({
       is_light_on: false,
       is_light_on_changed_at: "2026-09-30T00:00:00+00:00",
@@ -50,7 +58,10 @@ describe("Hono API", () => {
     const { app, dependencies } = testApi();
     const valid = await app.request("/api/readings");
     expect(valid.status).toBe(200);
-    expect(dependencies.listReadings).toHaveBeenCalledWith(360);
+    expect(dependencies.listReadings).toHaveBeenCalledWith(360, undefined);
+    await app.request("/api/readings?minutes=60&end=2026-09-30T01:00:00Z");
+    expect(dependencies.listReadings).toHaveBeenLastCalledWith(60, new Date("2026-09-30T01:00:00Z"));
+    expect((await app.request("/api/readings?end=yesterday")).status).toBe(400);
     expect((await app.request("/api/readings?minutes=4321")).status).toBe(400);
     expect((await app.request("/api/readings?minutes=1.5")).status).toBe(400);
   });
@@ -60,6 +71,17 @@ describe("Hono API", () => {
     const response = await app.request("/api/latest_reading");
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ temp_c: 27.2, battery: null });
+  });
+
+  it("returns events with ISO times and 404 for an unknown one", async () => {
+    const { app } = testApi();
+    const expected = {
+      id: event.id, type: "offline-sensor", started_at: "2026-09-30T00:00:00+00:00",
+      ended_at: null, temp_c: null, humidity: null,
+    };
+    expect(await (await app.request("/api/events")).json()).toEqual([expected]);
+    expect(await (await app.request(`/api/events/${event.id}`)).json()).toEqual(expected);
+    expect((await app.request("/api/events/unknown")).status).toBe(404);
   });
 
   it("returns device state", async () => {

@@ -6,6 +6,7 @@ import {
 import { ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
 import type { IoTEvent } from "aws-lambda";
 import { ddb, requireTableName } from "./database";
+import { closeEvent, eventUrl, openEvent } from "./events";
 import { recordHeartbeat } from "./heartbeat";
 import { pushAlert } from "./line";
 import { isMuted } from "./mute";
@@ -14,7 +15,7 @@ const TEMP_MIN_C = 24;
 const TEMP_MAX_C = 32;
 const HUMIDITY_MIN = 30;
 const HUMIDITY_MAX = 70;
-const ALERT_RESEND_MS = 60 * 60 * 1000;
+const ALERT_RESEND_MS = 2 * 60 * 60 * 1000;
 export function normalizeRecordedAt(value: string): string | null {
   if (!/(?:Z|[+-]\d{2}:\d{2})$/i.test(value)) return null;
   const parsed = new Date(value);
@@ -58,6 +59,8 @@ interface AlertState {
   is_abnormal?: boolean;
   last_alert_at?: number;
   evaluated_at?: string;
+  /** 異常が続いている間だけ持つ、画面の記録の開始時刻 */
+  event_started_at?: number;
 }
 
 export function isAbnormal(telemetry: Pick<Telemetry, "temp_c" | "humidity">): boolean {
@@ -86,6 +89,26 @@ function environmentMessage(telemetry: Telemetry): string {
   ].join("\n");
 }
 
+async function recordEnvironmentEvent(
+  openSince: number | undefined,
+  startedAt: number | undefined,
+  telemetry: Telemetry & { recorded_at: string },
+): Promise<void> {
+  try {
+    if (startedAt !== undefined && openSince === undefined) {
+      await openEvent("environment", startedAt, {
+        ...(telemetry.temp_c === undefined ? {} : { temp_c: telemetry.temp_c }),
+        ...(telemetry.humidity === undefined ? {} : { humidity: telemetry.humidity }),
+      });
+    } else if (startedAt === undefined && openSince !== undefined) {
+      await closeEvent("environment", openSince, Date.parse(telemetry.recorded_at));
+    }
+  } catch (error) {
+    // 記録に失敗しても通知は送る
+    console.error("Could not record the environment event", error);
+  }
+}
+
 async function evaluateAndNotify(telemetry: Telemetry & { recorded_at: string }): Promise<void> {
   const key = { pk: "ALERT", sk: "ENVIRONMENT" };
   const abnormalNow = isAbnormal(telemetry);
@@ -99,7 +122,10 @@ async function evaluateAndNotify(telemetry: Telemetry & { recorded_at: string })
     const lastAlertAt = previous?.last_alert_at;
     // ミュート中は通知時刻を更新せず、解除後の最初の異常値で通知できるようにする
     const notify = shouldNotify(abnormalNow, previous, now) && !(await isMuted("environment", now));
+    const startedAt = abnormalNow ? previous?.event_started_at ?? Date.parse(telemetry.recorded_at) : undefined;
+    const event = startedAt === undefined ? {} : { event_started_at: startedAt };
     const next: AlertState & { pk: string; sk: string } = {
+      ...event,
       ...key,
       is_abnormal: abnormalNow,
       evaluated_at: telemetry.recorded_at,
@@ -122,15 +148,17 @@ async function evaluateAndNotify(telemetry: Telemetry & { recorded_at: string })
       throw error;
     }
 
-    if (!notify) return;
+    await recordEnvironmentEvent(previous?.event_started_at, startedAt, telemetry);
+    if (!notify || startedAt === undefined) return;
     try {
-      await pushAlert("environment", environmentMessage(telemetry));
+      await pushAlert("environment", environmentMessage(telemetry), eventUrl("environment", startedAt));
     } catch (error) {
       try {
         await ddb.send(new PutCommand({
           TableName: requireTableName(),
           Item: {
             ...key,
+            ...event,
             is_abnormal: previous?.is_abnormal ?? false,
             evaluated_at: telemetry.recorded_at,
             ...(lastAlertAt === undefined ? {} : { last_alert_at: lastAlertAt }),

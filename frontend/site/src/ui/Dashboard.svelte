@@ -1,8 +1,10 @@
 <script lang="ts">
   import type { InferResponseType } from "hono/client";
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { apiClient } from "../api-client";
+  import { EVENT_LABELS, eventWindow, formatDuration, formatPeriod } from "../event-view";
   import type { LiveClientConfig } from "../live/live-client";
+  import EventList from "./EventList.svelte";
   import HistoryChart, { type Point } from "./HistoryChart.svelte";
 
   declare global {
@@ -17,6 +19,7 @@
   type Reading = InferResponseType<typeof apiClient.api.readings.$get, 200>[number] & Point;
   type DeviceState = InferResponseType<typeof apiClient.api.device_state.$get, 200>;
   type LatestReading = InferResponseType<typeof apiClient.api.latest_reading.$get, 200>;
+  type EventSummary = InferResponseType<typeof apiClient.api.events.$get, 200>[number];
   type Latest = { temp_c?: number; humidity?: number; battery?: number; observed_at: string };
 
   const rangeMin = 30;
@@ -46,18 +49,40 @@
   let telemetryIsLive = $state(false);
   let message = $state("接続中…");
   let loadingHistory = $state(false);
+  let events = $state<EventSummary[]>([]);
+  // ?event=<id> で指定された記録。指定がなければ直近の履歴を表示する
+  let focused = $state<EventSummary | null>(null);
+  let focusError = $state("");
 
-  function formatDuration(minutes: number): string {
-    const days = Math.floor(minutes / 1440);
-    const hours = Math.floor((minutes % 1440) / 60);
-    const mins = minutes % 60;
-    return `${days ? `${days}日` : ""}${hours ? `${hours}時間` : ""}${mins ? `${mins}分` : ""}`;
-  }
+  let highlight = $derived(focused
+    ? { start: Date.parse(focused.started_at), end: focused.ended_at === null ? historyWindow.end : Date.parse(focused.ended_at) }
+    : undefined);
+
+  // 異常の記録を表示中は、期間内の最小値と最大値を示す
+  let focusedRange = $derived.by(() => {
+    if (focused?.type !== "environment" || !highlight) return "";
+    const { start, end } = highlight;
+    // 終了時刻の値は復旧後の正常値なので、復旧した記録では含めない
+    const ongoing = focused.ended_at === null;
+    const rows = readings.filter((row) => {
+      const time = Date.parse(row.recorded_at);
+      return time >= start && (ongoing || time < end);
+    });
+    const range = (key: "temp_c" | "humidity", digits: number, unit: string) => {
+      const values = rows.map((row) => row[key]).filter((value): value is number => typeof value === "number");
+      return values.length ? `${Math.min(...values).toFixed(digits)}〜${Math.max(...values).toFixed(digits)}${unit}` : "--";
+    };
+    return `期間中の温度 ${range("temp_c", 1, "℃")} / 湿度 ${range("humidity", 0, "%")}`;
+  });
 
   // スライダー操作が止まってから一定時間後にだけ履歴を取得する
   function onRangeInput() {
     clearTimeout(rangeTimer);
     rangeTimer = setTimeout(() => {
+      if (focused) {
+        focused = null;
+        window.history.pushState({}, "", "/");
+      }
       rangeMinutes = sliderMinutes;
       void loadHistory();
     }, rangeDebounceMs);
@@ -168,17 +193,21 @@
 
   async function loadHistory() {
     const requestId = ++historyRequestId;
-    const requestedMinutes = rangeMinutes;
-    const requestedAt = Date.now();
+    const now = Date.now();
+    const period = focused ? eventWindow(focused, now) : { start: now - rangeMinutes * 60_000, end: now };
+    const query = {
+      minutes: String(Math.round((period.end - period.start) / 60_000)),
+      ...(focused ? { end: new Date(period.end).toISOString() } : {}),
+    };
     loadingHistory = true;
     try {
       const rows = await getJson(apiClient.api.readings.$get(
-        { query: { minutes: String(requestedMinutes) } },
+        { query },
         { init: { cache: "no-store" } },
       ));
       if (requestId !== historyRequestId) return;
       readings = rows;
-      historyWindow = { start: requestedAt - requestedMinutes * 60_000, end: requestedAt };
+      historyWindow = period;
       message = telemetryIsLive
         ? ""
         : latestTelemetry
@@ -221,6 +250,44 @@
     }
   }
 
+  async function loadEvents() {
+    try {
+      events = await getJson(apiClient.api.events.$get({}, { init: { cache: "no-store" } }));
+      // 表示中の記録が復旧したら反映する
+      focused = events.find((event) => event.id === focused?.id) ?? focused;
+    } catch (error) {
+      console.warn("Could not load events", error);
+    }
+  }
+
+  const eventIdFromUrl = () => new URLSearchParams(window.location.search).get("event");
+
+  // 記録を選び、その前後の履歴を表示して該当箇所まで移動する
+  async function showEvent(id: string | null) {
+    focusError = "";
+    focused = null;
+    if (id) {
+      try {
+        focused = events.find((event) => event.id === id)
+          ?? await getJson(apiClient.api.events[":id"].$get({ param: { id } }, { init: { cache: "no-store" } }));
+      } catch (error) {
+        console.warn("Could not load the event", error);
+        focusError = "指定された記録を読み込めません。直近の履歴を表示しています。";
+      }
+    }
+    await loadHistory();
+    if (!focused) return;
+    await tick();
+    const outOfTemperature = focused.temp_c !== null && (focused.temp_c < tempMin || focused.temp_c > tempMax);
+    const target = focused.type !== "environment" ? "history" : outOfTemperature ? "chart-temp" : "chart-humidity";
+    document.getElementById(target)?.scrollIntoView({ behavior: "smooth", block: target === "history" ? "start" : "center" });
+  }
+
+  function selectEvent(id: string) {
+    window.history.pushState({}, "", `?event=${id}`);
+    void showEvent(id);
+  }
+
   async function startLive() {
     if (!config || !window.ReptileLive) return;
     const liveConfig = {
@@ -247,6 +314,9 @@
       message = "";
     };
     window.addEventListener("reptile-cage-monitor:telemetry", onTelemetry);
+    const onPopState = () => void showEvent(eventIdFromUrl());
+    window.addEventListener("popstate", onPopState);
+    const linkedEventId = eventIdFromUrl();
     void (async () => {
       try {
         config = await getJson(apiClient.api.config.$get({}, { init: { cache: "no-store" } }));
@@ -254,12 +324,14 @@
         useSavedLogin();
         await finishLogin();
         if (stopped) return;
-        await Promise.all([loadHistory(), loadState(), loadLatest()]);
+        await Promise.all([loadState(), loadLatest(), loadEvents()]);
+        await showEvent(linkedEventId);
         await startLive();
         historyTimer = setInterval(() => void loadHistory(), 60_000);
         stateTimer = setInterval(() => {
           void loadState();
           void loadLatest();
+          void loadEvents();
         }, 60_000);
         if (!latestTelemetry) message = message || "AWS IoT Coreからのライブ値を待っています…";
       } catch (error) {
@@ -269,6 +341,7 @@
     return () => {
       stopped = true;
       window.removeEventListener("reptile-cage-monitor:telemetry", onTelemetry);
+      window.removeEventListener("popstate", onPopState);
       clearTimeout(rangeTimer);
       clearInterval(historyTimer);
       clearInterval(stateTimer);
@@ -351,29 +424,45 @@
     {#if message}<p class="mt-4 text-sm text-warning" role="status">{message}</p>{/if}
   </section>
 
-  <section class="mt-10" aria-label="温湿度の履歴">
+  <section class="mt-10 scroll-mt-4" id="history" aria-label="温湿度の履歴">
     <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div><p class="text-xs font-bold tracking-widest text-secondary">HISTORY</p><h2 class="text-xl font-semibold">温湿度の推移</h2></div>
       <div class="w-full sm:w-80">
         <label class="flex items-center justify-between text-sm" for="history-range">
-          <span>表示範囲</span><output class="font-semibold" for="history-range">直近 {formatDuration(sliderMinutes)}</output>
+          <span>表示範囲</span><output class="font-semibold" for="history-range">{focused ? "記録の前後" : `直近 ${formatDuration(sliderMinutes)}`}</output>
         </label>
         <input id="history-range" class="range range-primary range-sm w-full" type="range" min={rangeMin} max={rangeMax} step={rangeStep} bind:value={sliderMinutes} oninput={onRangeInput} aria-valuetext={`直近${formatDuration(sliderMinutes)}`} />
         <div class="flex justify-between text-xs text-base-content/60"><span>30分</span><span>3日</span></div>
       </div>
     </div>
-    <div class="card card-border mt-3 border-base-300 bg-base-200">
+    {#if focused}
+      <div class="alert alert-soft alert-error flex flex-wrap justify-between gap-2" role="status">
+        <div>
+          <p class="font-semibold">{EVENT_LABELS[focused.type]}: {formatPeriod(focused)}</p>
+          {#if focusedRange}<p class="text-sm">{focusedRange}</p>{/if}
+        </div>
+        <button class="btn btn-sm btn-outline" onclick={() => { window.history.pushState({}, "", "/"); void showEvent(null); }}>直近の表示に戻る</button>
+      </div>
+    {:else if focusError}
+      <p class="text-sm text-warning" role="alert">{focusError}</p>
+    {/if}
+    <div class="card card-border mt-3 border-base-300 bg-base-200" id="chart-temp">
       <div class="card-body p-4">
         <div class="flex items-center justify-between"><h3 class="font-semibold">温度</h3><span class="badge badge-warning badge-outline">温度</span></div>
-        <HistoryChart data={readings} window={historyWindow} valueKey="temp_c" min={tempMin} max={tempMax} color="#ffb86c" title="温度" />
+        <HistoryChart data={readings} window={historyWindow} valueKey="temp_c" min={tempMin} max={tempMax} color="#ffb86c" title="温度" {highlight} />
       </div>
     </div>
-    <div class="card card-border mt-3 border-base-300 bg-base-200">
+    <div class="card card-border mt-3 border-base-300 bg-base-200" id="chart-humidity">
       <div class="card-body p-4">
         <div class="flex items-center justify-between"><h3 class="font-semibold">湿度</h3><span class="badge badge-info badge-outline">湿度</span></div>
-        <HistoryChart data={readings} window={historyWindow} valueKey="humidity" min={humidityMin} max={humidityMax} color="#8be9fd" title="湿度" />
+        <HistoryChart data={readings} window={historyWindow} valueKey="humidity" min={humidityMin} max={humidityMax} color="#8be9fd" title="湿度" {highlight} />
       </div>
     </div>
     {#if loadingHistory}<footer class="mt-3 text-right text-sm text-base-content/70">履歴を更新しています…</footer>{/if}
+  </section>
+
+  <section class="mt-10" aria-label="異常と途絶の記録">
+    <div class="mb-4"><p class="text-xs font-bold tracking-widest text-secondary">EVENTS</p><h2 class="text-xl font-semibold">異常・途絶の記録</h2></div>
+    <EventList {events} selectedId={focused?.id ?? null} onselect={selectEvent} />
   </section>
 </main>
