@@ -438,13 +438,13 @@
     {/if}
     <div class="card card-border mt-3 border-base-300 bg-base-200" id="chart-temp">
       <div class="card-body p-4">
-        <div class="flex items-center justify-between"><h3 class="font-semibold">温度</h3><span class="badge badge-warning badge-outline">温度</span></div>
+        <div class="flex items-center justify-between"><h3 class="font-semibold">温度</h3></div>
         <HistoryChart data={readings} window={historyWindow} valueKey="temp_c" min={tempMin} max={tempMax} color="#ffb86c" title="温度" {highlight} />
       </div>
     </div>
     <div class="card card-border mt-3 border-base-300 bg-base-200" id="chart-humidity">
       <div class="card-body p-4">
-        <div class="flex items-center justify-between"><h3 class="font-semibold">湿度</h3><span class="badge badge-info badge-outline">湿度</span></div>
+        <div class="flex items-center justify-between"><h3 class="font-semibold">湿度</h3></div>
         <HistoryChart data={readings} window={historyWindow} valueKey="humidity" min={humidityMin} max={humidityMax} color="#8be9fd" title="湿度" {highlight} />
       </div>
     </div>
