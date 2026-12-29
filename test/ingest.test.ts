@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { isBatteryLow } from "../lambda/battery";
 import { isAbnormal, parseTelemetry, shouldNotify } from "../lambda/ingest";
 
 describe("LINE environment alerts", () => {
@@ -33,5 +34,14 @@ describe("LINE environment alerts", () => {
     expect(shouldNotify(true, previous, lastAlertAt + 7_199_999)).toBe(false);
     expect(shouldNotify(true, previous, lastAlertAt + 7_200_000)).toBe(true);
     expect(shouldNotify(false, previous, lastAlertAt + 7_200_000)).toBe(false);
+  });
+});
+
+describe("LINE battery alerts", () => {
+  it("turns low at 20% and recovers only at 30%", () => {
+    expect(isBatteryLow(21, false)).toBe(false);
+    expect(isBatteryLow(20, false)).toBe(true);
+    expect(isBatteryLow(29, true)).toBe(true);
+    expect(isBatteryLow(30, true)).toBe(false);
   });
 });

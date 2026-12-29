@@ -5,6 +5,7 @@ import {
 } from "@aws-sdk/lib-dynamodb";
 import { ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
 import type { IoTEvent } from "aws-lambda";
+import { evaluateBattery } from "./battery";
 import { ddb, requireTableName } from "./database";
 import { closeEvent, eventUrl, openEvent } from "./events";
 import { recordHeartbeat } from "./heartbeat";
@@ -205,6 +206,7 @@ async function saveTelemetry(value: unknown): Promise<void> {
   }
   await saveLatest(telemetry);
   if (telemetry.temp_c !== undefined || telemetry.humidity !== undefined) await evaluateAndNotify(telemetry);
+  if (telemetry.battery !== undefined) await evaluateBattery(telemetry.battery, telemetry.recorded_at);
 }
 
 // 項目ごとの最新値を 1 項目に保持し、API が履歴を遡らずに GetItem 1 回で返せるようにする
@@ -321,7 +323,9 @@ async function saveShadow(value: unknown): Promise<void> {
 
 export async function handler(event: IoTEvent | Record<string, unknown>): Promise<{ status: string }> {
   const value = event as Record<string, unknown>;
-  if ("event_id" in value && "temp_c" in value && "humidity" in value) {
+  // BLE の受信内容によって、温湿度だけ・電池残量だけのテレメトリも届く
+  const hasReading = "temp_c" in value || "humidity" in value || "battery" in value;
+  if ("event_id" in value && hasReading) {
     await saveTelemetry(value);
   } else if ("event_id" in value && "is_light_on" in value && "is_heater_on" in value) {
     await saveState(value);

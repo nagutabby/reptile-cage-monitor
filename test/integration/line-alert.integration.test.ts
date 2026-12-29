@@ -8,6 +8,8 @@ const LINE_TOKEN = "integration-line-token";
 const LINE_TO = "integration-line-destination";
 const ALERT_KEY = { pk: "ALERT", sk: "ENVIRONMENT" };
 const RESEND_MS = 2 * 60 * 60 * 1000;
+const BATTERY_KEY = { pk: "ALERT", sk: "BATTERY" };
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 type Ingest = typeof import("../../lambda/ingest");
 type Database = typeof import("../../lambda/database");
@@ -25,6 +27,15 @@ const event = (tempC: number, humidity = 60) => ({
   temp_c: tempC,
   humidity,
 });
+
+// 温湿度を含まない、電池残量だけの受信
+const batteryEvent = (battery: number) => ({
+  event_id: `b-${tick}`,
+  observed_at: new Date(BASE_MS + 1_000 * ++tick).toISOString(),
+  battery,
+});
+
+const batteryState = async () => (await ddb.send(new GetCommand({ TableName: TABLE_NAME, Key: BATTERY_KEY }))).Item;
 
 const alertState = async () => (await ddb.send(new GetCommand({ TableName: TABLE_NAME, Key: ALERT_KEY }))).Item;
 
@@ -61,6 +72,8 @@ beforeEach(async () => {
   lineStatus = 200;
   await ddb.send(new DeleteCommand({ TableName: TABLE_NAME, Key: ALERT_KEY }));
   await ddb.send(new DeleteCommand({ TableName: TABLE_NAME, Key: { pk: "MUTE", sk: "environment" } }));
+  await ddb.send(new DeleteCommand({ TableName: TABLE_NAME, Key: BATTERY_KEY }));
+  await ddb.send(new DeleteCommand({ TableName: TABLE_NAME, Key: { pk: "MUTE", sk: "battery" } }));
 });
 
 describe("LINE alerts against AWS Emulator", () => {
@@ -213,5 +226,51 @@ describe("LINE alerts against AWS Emulator", () => {
 
     expect(results.map((result) => result.status)).toEqual(["fulfilled", "fulfilled", "fulfilled"]);
     expect(lineRequests).toHaveLength(1);
+  });
+});
+
+describe("LINE battery alerts against AWS Emulator", () => {
+  it("notifies once at 20% and again after a day while still low", async () => {
+    await ingest.handler(batteryEvent(21));
+    expect(lineRequests).toHaveLength(0);
+    await ingest.handler(batteryEvent(20));
+    await ingest.handler(batteryEvent(19));
+    expect(lineRequests).toHaveLength(1);
+    const message = JSON.parse(lineRequests[0].init.body as string).messages[0];
+    expect(message.altText).toContain("温湿度計の電池残量: 20%");
+    expect(message.contents.footer.contents[0].action.uri).toBe("https://monitor.example.com");
+
+    await ddb.send(new PutCommand({
+      TableName: TABLE_NAME,
+      Item: { ...(await batteryState()), last_alert_at: Date.now() - DAY_MS - 1_000 },
+    }));
+    await ingest.handler(batteryEvent(25));
+    expect(lineRequests).toHaveLength(2);
+  });
+
+  it("notifies right away when a replaced battery runs low again", async () => {
+    await ingest.handler(batteryEvent(15));
+    await ingest.handler(batteryEvent(100));
+    expect(await batteryState()).toMatchObject({ is_low: false });
+    await ingest.handler(batteryEvent(15));
+    expect(lineRequests).toHaveLength(2);
+  });
+
+  it("sends nothing while muted", async () => {
+    const { mute } = await import("../../lambda/mute");
+    await mute("battery", 1, Date.now());
+    await ingest.handler(batteryEvent(10));
+    expect(lineRequests).toHaveLength(0);
+    expect(await batteryState()).toMatchObject({ is_low: true });
+  });
+
+  it("retries on the next reading when LINE fails", async () => {
+    lineStatus = 500;
+    await expect(ingest.handler(batteryEvent(10))).rejects.toThrow("LINE push failed");
+    expect((await batteryState())?.last_alert_at).toBeUndefined();
+
+    lineStatus = 200;
+    await ingest.handler(batteryEvent(10));
+    expect(lineRequests).toHaveLength(2);
   });
 });

@@ -7,6 +7,7 @@ export const ALERT_TYPES = {
   environment: "温湿度の異常",
   "offline-sensor": "センサーのデータ途絶",
   "offline-controller": "コントローラーのデータ途絶",
+  battery: "電池残量の低下",
 } as const;
 
 export type AlertType = keyof typeof ALERT_TYPES;
