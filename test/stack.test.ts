@@ -28,6 +28,18 @@ describe("ReptileCageMonitor stack", () => {
     }>;
     const userPool = Object.values(resources).find((resource) => resource.Type === "AWS::Cognito::UserPool");
     expect(userPool).toMatchObject({ DeletionPolicy: "Retain", UpdateReplacePolicy: "Retain" });
+    Template.fromStack(stack).hasResourceProperties("AWS::Cognito::UserPool", {
+      AdminCreateUserConfig: { AllowAdminCreateUserOnly: true },
+      Policies: { SignInPolicy: { AllowedFirstAuthFactors: ["PASSWORD", "WEB_AUTHN"] } },
+      WebAuthnUserVerification: "required",
+    });
+    Template.fromStack(stack).hasResourceProperties("AWS::Cognito::UserPoolClient", {
+      ExplicitAuthFlows: ["ALLOW_USER_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"],
+    });
+    Template.fromStack(stack).hasResourceProperties("AWS::Cognito::UserPoolDomain", { ManagedLoginVersion: 2 });
+    Template.fromStack(stack).hasResourceProperties("AWS::Cognito::ManagedLoginBranding", {
+      UseCognitoProvidedValues: true,
+    });
     const policies = Object.values(resources)
       .filter((resource) => resource.Type === "AWS::IoT::Policy")
       .map((resource) => JSON.stringify(resource.Properties?.PolicyDocument));

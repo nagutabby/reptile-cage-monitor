@@ -17,6 +17,7 @@
 - DynamoDBはオンデマンド課金で、履歴、機器状態、Shadow、通知状態を保存します。履歴にTTLは設定しません。
 - LINE Messaging APIのチャネルアクセストークンと送信先IDはParameter Store Standard SecureStringから読みます。
 - CloudFrontのURLをCognito公開クライアントのOAuthコールバックに使い、ブラウザーではAuthorization Code + PKCEを使います。閲覧者はIdentity Poolのゲスト権限でMQTTライブ値を購読できます。
+- ログインはCognitoのManaged Loginを使い、パスキーまたはメールアドレスとパスワードで認証します。新規登録はできず、管理者が作成したユーザーだけがログインできます。パスキーは、ログイン後に画面の「パスキーを登録」から追加します。
 
 ## ローカル確認
 

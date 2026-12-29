@@ -106,10 +106,17 @@ export class ReptileCageMonitorStack extends cdk.Stack {
       resourceName: name,
     });
 
+    const cognitoDomain = `${props.cognitoDomainPrefix}.auth.${this.region}.amazoncognito.com`;
     const userPool = new cognito.UserPool(this, "ViewerUsers", {
       selfSignUpEnabled: false,
       signInAliases: { email: true },
       standardAttributes: { email: { required: true, mutable: false } },
+      // パスキーは Essentials 以上で使える。パスキーを使えないときはパスワードでログインする
+      featurePlan: cognito.FeaturePlan.ESSENTIALS,
+      signInPolicy: { allowedFirstAuthFactors: { password: true, passkey: true } },
+      // パスキーの RP ID は指定せず、Cognito の既定値(プレフィックスドメイン)にする。
+      // ドメインを変更すると、登録済みのパスキーは再登録が必要になる
+      passkeyUserVerification: cognito.PasskeyUserVerification.REQUIRED,
       deletionProtection: true,
       removalPolicy: cdk.RemovalPolicy.RETAIN,
     });
@@ -127,13 +134,15 @@ export class ReptileCageMonitorStack extends cdk.Stack {
       ],
     });
 
-    userPool.addDomain("LoginDomain", {
+    const loginDomain = userPool.addDomain("LoginDomain", {
       cognitoDomain: { domainPrefix: props.cognitoDomainPrefix },
+      managedLoginVersion: cognito.ManagedLoginVersion.NEWER_MANAGED_LOGIN,
     });
 
     const astroClient = userPool.addClient("AstroClient", {
       generateSecret: false,
       preventUserExistenceErrors: true,
+      authFlows: { user: true },
       oAuth: {
         flows: { authorizationCodeGrant: true },
         // Replaced with the generated CloudFront hostname after the distribution is created.
@@ -142,6 +151,13 @@ export class ReptileCageMonitorStack extends cdk.Stack {
         scopes: [cognito.OAuthScope.OPENID, cognito.OAuthScope.EMAIL, cognito.OAuthScope.PROFILE],
       },
     });
+    // Managed Login は、アプリクライアントごとのスタイルがないと画面を表示しない
+    const loginBranding = new cognito.CfnManagedLoginBranding(this, "LoginBranding", {
+      userPoolId: userPool.userPoolId,
+      clientId: astroClient.userPoolClientId,
+      useCognitoProvidedValues: true,
+    });
+    loginBranding.node.addDependency(loginDomain);
     const identityPool = new cognito.CfnIdentityPool(this, "ViewerIdentities", {
       allowUnauthenticatedIdentities: true,
       cognitoIdentityProviders: [{
@@ -335,7 +351,7 @@ export class ReptileCageMonitorStack extends cdk.Stack {
         IDENTITY_POOL_ID: identityPool.ref,
         USER_POOL_ID: userPool.userPoolId,
         ASTRO_CLIENT_ID: astroClient.userPoolClientId,
-        COGNITO_DOMAIN: `${props.cognitoDomainPrefix}.auth.${this.region}.amazoncognito.com`,
+        COGNITO_DOMAIN: cognitoDomain,
       },
       bundling: { minify: true, sourceMap: true, target: "node24" },
       logGroup: makeLogGroup("ApiFunction"),
@@ -611,7 +627,7 @@ export class ReptileCageMonitorStack extends cdk.Stack {
     new cdk.CfnOutput(this, "UserPoolId", { value: userPool.userPoolId });
     new cdk.CfnOutput(this, "AstroClientId", { value: astroClient.userPoolClientId });
     new cdk.CfnOutput(this, "IdentityPoolId", { value: identityPool.ref });
-    new cdk.CfnOutput(this, "CognitoDomain", { value: `${props.cognitoDomainPrefix}.auth.${this.region}.amazoncognito.com` });
+    new cdk.CfnOutput(this, "CognitoDomain", { value: cognitoDomain });
     new cdk.CfnOutput(this, "DashboardUrl", { value: `https://${distribution.distributionDomainName}` });
     if (props.dashboardDomainName) {
       new cdk.CfnOutput(this, "DashboardCustomUrl", { value: `https://${props.dashboardDomainName}` });

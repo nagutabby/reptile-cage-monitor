@@ -110,6 +110,11 @@
     if (!config || window.location.pathname !== "/oauth2callback") return;
     const params = new URLSearchParams(window.location.search);
     const code = params.get("code");
+    // パスキー登録の画面から、認可コードなしで戻る場合はログイン状態のまま表示する
+    if (idToken && !code && !params.has("error")) {
+      window.history.replaceState({}, "", "/");
+      return;
+    }
     const returnedState = params.get("state");
     const savedState = sessionStorage.getItem("reptile-cage-monitor.oauthState");
     const verifier = sessionStorage.getItem("reptile-cage-monitor.pkceVerifier");
@@ -144,7 +149,11 @@
     window.history.replaceState({}, "", "/");
   }
 
-  async function login() {
+  const login = () => openManagedLogin("/oauth2/authorize");
+  // パスキーの登録画面は、ログイン画面でのログインから1時間以内に開ける
+  const addPasskey = () => openManagedLogin("/passkeys/add");
+
+  async function openManagedLogin(path: string) {
     if (!config) return;
     const random = (size: number) => {
       const bytes = crypto.getRandomValues(new Uint8Array(size));
@@ -166,7 +175,7 @@
       code_challenge: challenge,
       code_challenge_method: "S256",
     });
-    window.location.assign(`https://${config.cognitoDomain}/oauth2/authorize?${query}`);
+    window.location.assign(`https://${config.cognitoDomain}${path}?${query}`);
   }
 
   function logout() {
@@ -353,7 +362,10 @@
     <div class="flex w-full items-center justify-between gap-3 sm:w-auto">
       {#if idToken}
         <span class="text-sm text-base-content/70">{email ?? "ログイン中"}</span>
-        <button class="btn btn-outline" onclick={logout}>ログアウト</button>
+        <div class="flex gap-2">
+          <button class="btn btn-outline" onclick={addPasskey} disabled={!config}>パスキーを登録</button>
+          <button class="btn btn-outline" onclick={logout}>ログアウト</button>
+        </div>
       {:else}
         <button class="btn btn-primary" onclick={login} disabled={!config}>ログイン</button>
       {/if}
