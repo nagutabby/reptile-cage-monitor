@@ -3,17 +3,9 @@
   import { onMount, tick } from "svelte";
   import { apiClient } from "../api-client";
   import { EVENT_LABELS, eventWindow, formatDuration, formatPeriod } from "../event-view";
-  import type { LiveClientConfig } from "../live/live-client";
+  import { loadLiveClient, type LiveClient } from "../live/load-live-client";
   import EventList from "./EventList.svelte";
   import HistoryChart, { type Point } from "./HistoryChart.svelte";
-
-  declare global {
-    interface Window {
-      ReptileLive?: {
-        start: (config: LiveClientConfig) => Promise<void>;
-      };
-    }
-  }
 
   type PublicConfig = InferResponseType<typeof apiClient.api.config.$get, 200>;
   type Reading = InferResponseType<typeof apiClient.api.readings.$get, 200>[number] & Point;
@@ -288,8 +280,9 @@
     void showEvent(id);
   }
 
-  async function startLive() {
-    if (!config || !window.ReptileLive) return;
+  async function startLive(liveClient: Promise<LiveClient>) {
+    const client = await liveClient;
+    if (!config) return;
     const liveConfig = {
       region: config.region,
       endpoint: config.endpoint,
@@ -297,7 +290,7 @@
       ...(idToken ? { auth: { token: idToken } } : {}),
     };
     try {
-      await window.ReptileLive.start(liveConfig);
+      await client.start(liveConfig);
     } catch (error) {
       console.warn("IoT live startup failed", error);
     }
@@ -317,6 +310,7 @@
     const onPopState = () => void showEvent(eventIdFromUrl());
     window.addEventListener("popstate", onPopState);
     const linkedEventId = eventIdFromUrl();
+    const liveClient = loadLiveClient();
     void (async () => {
       try {
         config = await getJson(apiClient.api.config.$get({}, { init: { cache: "no-store" } }));
@@ -326,7 +320,8 @@
         if (stopped) return;
         await Promise.all([loadState(), loadLatest(), loadEvents()]);
         await showEvent(linkedEventId);
-        await startLive();
+        // バンドルの読み込みが遅くても定期更新を始められるように、完了は待たない
+        void startLive(liveClient);
         historyTimer = setInterval(() => void loadHistory(), 60_000);
         stateTimer = setInterval(() => {
           void loadState();
@@ -349,10 +344,6 @@
   });
 
 </script>
-
-<svelte:head>
-  <script is:inline src="/live-client.bundle.js"></script>
-</svelte:head>
 
 <main class="mx-auto max-w-6xl px-4 py-6 sm:px-7 sm:py-9">
   <header class="navbar mb-8 flex-col items-start gap-3 p-0 sm:flex-row sm:items-center sm:justify-between">
