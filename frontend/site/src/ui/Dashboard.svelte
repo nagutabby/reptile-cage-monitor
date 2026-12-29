@@ -348,7 +348,6 @@
 <main class="mx-auto max-w-6xl px-4 py-6 sm:px-7 sm:py-9">
   <header class="navbar mb-8 flex-col items-start gap-3 p-0 sm:flex-row sm:items-center sm:justify-between">
     <div>
-      <p class="text-xs font-bold tracking-widest text-secondary">REPTILE HABITAT</p>
       <h1 class="text-2xl font-bold sm:text-3xl">レオパ温湿度モニター</h1>
     </div>
     <div class="flex w-full items-center justify-between gap-3 sm:w-auto">
@@ -363,7 +362,7 @@
 
   <section aria-label="ライブ状態">
     <div class="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-      <div><p class="text-xs font-bold tracking-widest text-secondary">LIVE NOW</p><h2 class="text-xl font-semibold">ケージの状態</h2></div>
+      <div><h2 class="text-xl font-semibold">ケージの状態</h2></div>
       <p class="text-sm text-base-content/70 sm:text-right" id="updated">
         {#if latestTelemetry}
           {telemetryIsLive ? "AWS IoT Coreから受信:" : "保存済みの最終測定:"} {formatObservedAt(latestTelemetry.observed_at)}
@@ -417,7 +416,7 @@
 
   <section class="mt-10 scroll-mt-4" id="history" aria-label="温湿度の履歴">
     <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-      <div><p class="text-xs font-bold tracking-widest text-secondary">HISTORY</p><h2 class="text-xl font-semibold">温湿度の推移</h2></div>
+      <div><h2 class="text-xl font-semibold">温湿度の推移</h2></div>
       <div class="w-full sm:w-80">
         <label class="flex items-center justify-between text-sm" for="history-range">
           <span>表示範囲</span><output class="font-semibold" for="history-range">{focused ? "記録の前後" : `直近 ${formatDuration(sliderMinutes)}`}</output>
@@ -453,7 +452,7 @@
   </section>
 
   <section class="mt-10" aria-label="異常と途絶の記録">
-    <div class="mb-4"><p class="text-xs font-bold tracking-widest text-secondary">EVENTS</p><h2 class="text-xl font-semibold">異常・途絶の記録</h2></div>
+    <div class="mb-4"><h2 class="text-xl font-semibold">異常・途絶の記録</h2></div>
     <EventList {events} selectedId={focused?.id ?? null} onselect={selectEvent} />
   </section>
 </main>
